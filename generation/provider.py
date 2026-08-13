@@ -8,8 +8,8 @@ class LLMProvider(ABC):
     """
     
     @abstractmethod
-    def generate_answer(self, query: str, context: str) -> str:
+    def generate_answer(self, query: str, context: str, history: str = "") -> str:
         """
-        Generates an answer based on the user's query and the retrieved context.
+        Generates an answer based on the user's query, retrieved context, and conversation history.
         """
         pass

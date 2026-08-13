@@ -15,17 +15,18 @@ class GeminiProvider(LLMProvider):
         self.client = genai.Client(api_key=api_key)
         self.model_name = model_name
 
-    def generate_answer(self, query: str, context: str) -> str:
+    def generate_answer(self, query: str, context: str, history: str = "") -> str:
         """
         Builds the prompt and calls the Gemini API to generate an answer.
         """
-        # We construct a strict prompt instructing the LLM to rely ONLY on the context.
-        # This is the primary defense against hallucination in RAG.
         prompt = f"""
 You are a helpful customer support assistant. 
 Please answer the user's question using ONLY the information provided in the Context below.
 If the answer is not contained in the Context, say "I'm sorry, I don't have enough information to answer that."
 Do not make up information.
+
+Conversation History:
+{history}
 
 Context:
 {context}
