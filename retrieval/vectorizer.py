@@ -26,17 +26,19 @@ class Vectorizer:
         
         # 2. SVD Step: Learn how to reduce the sparse matrix into dense vectors
         # SVD components must be strictly less than n_features and <= n_samples.
-        # For a tiny 3-document test, 50 dimensions might be too large. 
-        # We dynamically adjust based on corpus size.
+        # SVD Step
+        # SVD requires dimensions to be smaller than the number of documents.
+        # SVD on incredibly small toy datasets mathematically squashes the vectors 
+        # so much that distance metrics fail (everything looks equally distant).
+        # We will bypass SVD entirely unless we have at least 10 chunks.
         max_possible_components = min(n_samples - 1, n_features - 1)
         actual_components = min(self.target_dimensions, max_possible_components)
         
-        # We need at least 1 component to do SVD
-        if actual_components >= 1:
+        if actual_components >= 1 and n_samples >= 10:
             self.svd = TruncatedSVD(n_components=actual_components, random_state=42)
             self.svd.fit(tfidf_matrix)
         else:
-            # Fallback for extremely small datasets where SVD mathematically cannot run
+            # Bypass SVD for small datasets; just use raw dense TF-IDF vectors
             self.svd = None 
             
         self.is_fitted = True
