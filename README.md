@@ -1,9 +1,91 @@
-# RAG-Based AI Chatbot
+# Custom RAG AI Chatbot (From Scratch)
 
-A from-scratch implementation of a Retrieval-Augmented Generation (RAG) AI chatbot.
+## Project Overview
+This project is a from-scratch implementation of a **Retrieval-Augmented Generation (RAG)** chatbot. Unlike most modern RAG tutorials that rely heavily on abstraction frameworks like LangChain or LlamaIndex, this project builds the entire pipeline manually. It implements custom document chunking, classical TF-IDF/SVD vectorization, FAISS similarity indexing, and sliding-window conversational memory, all hooked up to the Gemini Flash LLM.
 
-## Overview
-This project demonstrates the core components of RAG: document chunking, TF-IDF + Truncated SVD vectorization, FAISS similarity search, and integration with the Gemini LLM for conversational AI with memory.
+## Problem Statement
+Standard Large Language Models (LLMs) only know the information they were trained on. They cannot answer questions about proprietary, recent, or highly specific documents without hallucinating. Furthermore, simply pasting massive documents into a prompt exceeds context limits and degrades LLM reasoning.
 
-## Setup
-(To be updated as the project progresses)
+## What is RAG?
+**RAG (Retrieval-Augmented Generation)** solves this by giving the LLM a personalized search engine. 
+1. **Retrieval**: When a user asks a question, the system mathematically searches through external documents to find the most relevant paragraphs.
+2. **Augmentation**: It injects those paragraphs into the prompt alongside the user's question.
+3. **Generation**: The LLM reads the injected paragraphs and generates a highly accurate, grounded answer.
+
+## Architecture
+
+```mermaid
+graph TD
+    A[Raw Documents] --> B[Document Loader]
+    B --> C[Text Chunker]
+    C --> D[TF-IDF Vectorizer]
+    D --> E[Truncated SVD]
+    E --> F[(FAISS Vector Index)]
+    
+    U[User Query] --> G[Query Vectorization]
+    G --> F
+    F -->|Top-K Chunks| H[Context Construction]
+    
+    M[Conversational Memory] --> H
+    U --> H
+    
+    H --> I[Gemini Flash LLM]
+    I --> J[Final Response]
+    J --> M
+```
+
+## Tech Stack
+* **Language:** Python
+* **Machine Learning:** `scikit-learn` (TF-IDF, Truncated SVD)
+* **Vector Database:** `faiss-cpu`
+* **LLM Provider:** `google-genai` (Gemini Flash)
+* **Testing:** `pytest`
+
+## Installation
+1. Clone the repository.
+2. Create a virtual environment: `python -m venv venv`
+3. Activate the environment:
+   - Windows: `venv\Scripts\activate`
+   - Mac/Linux: `source venv/bin/activate`
+4. Install dependencies: `pip install -r requirements.txt`
+
+## Configuration
+Create a `.env` file in the root directory and add your Gemini API key:
+```env
+GEMINI_API_KEY=your_actual_api_key_here
+```
+
+## Usage
+Run the interactive terminal chatbot:
+```bash
+python -m app.chatbot
+```
+
+### Example Conversation
+```
+You: What is the refund policy?
+Assistant: [Thinking...]
+Assistant: Refunds are only allowed within 30 days of purchase. You must provide the original receipt.
+  [Sources consulted: refund_policy.txt]
+
+You: Are digital products included?
+Assistant: [Thinking...]
+Assistant: No, digital products cannot be refunded once downloaded.
+  [Sources consulted: refund_policy.txt]
+```
+
+## Retrieval Evaluation
+The retrieval pipeline is evaluated using a custom 12-question benchmark targeting a small corpus of sample documents (`evaluation/dataset.py`). To run the evaluation tests: `pytest test_rag.py -v`.
+* **Top-1 Accuracy:** 100% (12/12)
+* **Top-3 Accuracy:** 100% (12/12)
+
+*Note: SVD compression is dynamically disabled for corpora with fewer than 10 documents to preserve orthogonal TF-IDF sparse math.*
+
+## Limitations
+* **Classical Vectorization:** TF-IDF relies on exact keyword overlap. If a user queries "puppy" but the document says "dog", the vectors will not match. Modern neural embeddings (like OpenAI text-embedding-3) are required for semantic meaning.
+* **Basic Conversational Retrieval:** For follow-up questions, the system concatenates the previous query to the current one to give FAISS context. This works for simple chats but breaks down in complex, multi-turn tangents.
+
+## Future Improvements
+* Swap TF-IDF/SVD for a modern neural embedding model.
+* Implement a Standalone Question Generator LLM step for robust conversational memory retrieval.
+* Add a web UI using Streamlit or Gradio.
