@@ -6,7 +6,7 @@ class GeminiProvider(LLMProvider):
     """
     Implementation of LLMProvider using Google's Gemini API.
     """
-    def __init__(self, model_name: str = "gemini-2.5-flash"):
+    def __init__(self, model_name: str = "gemini-3.0-flash"):
         # Never hard-code API keys. Always read from environment variables.
         api_key = os.environ.get("GEMINI_API_KEY")
         if not api_key:
