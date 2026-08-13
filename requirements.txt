@@ -1,0 +1,5 @@
+scikit-learn
+faiss-cpu
+google-genai
+python-dotenv
+pytest
