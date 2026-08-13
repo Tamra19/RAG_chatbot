@@ -104,7 +104,7 @@ def test_memory_sliding_window():
 def test_gemini_invalid_api_key():
     # Edge case: Invalid API key handling
     os.environ["GEMINI_API_KEY"] = "fake_key_123"
-    provider = GeminiProvider(model_name="gemini-3.0-flash")
+    provider = GeminiProvider(model_name="gemini-1.5-flash")
     
     # Should not crash the app, but return the API error text gracefully
     answer = provider.generate_answer("test query", "test context")
