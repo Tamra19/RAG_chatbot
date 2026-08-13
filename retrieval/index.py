@@ -44,6 +44,10 @@ class VectorIndex:
         if self.index is None or self.index.ntotal == 0:
             raise RuntimeError("Index is empty. Call build_index first.")
             
+        # Edge case: Empty queries shouldn't crash the search
+        if not query.strip():
+            return []
+            
         # 1. Query Transformation
         # We MUST apply the exact same transformation (same vocabulary/SVD) to the query 
         # as we did to the documents, otherwise they won't share the same coordinate space.

@@ -27,6 +27,9 @@ class DirectoryLoader:
                     # (removes excess newlines, tabs, and spaces)
                     clean_text = " ".join(raw_text.split())
                     
+                    if not clean_text:
+                        continue  # Edge case: skip completely empty documents
+                        
                     # Store source metadata
                     metadata = {
                         "source": file_path.name

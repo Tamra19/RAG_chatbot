@@ -22,6 +22,10 @@ class TextChunker:
             text = doc.text
             text_length = len(text)
             
+            # Edge case: skip empty documents
+            if text_length == 0:
+                continue
+            
             # If the text is shorter than the chunk size, no splitting is needed
             if text_length <= self.chunk_size:
                 new_meta = doc.metadata.copy()
