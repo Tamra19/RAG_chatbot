@@ -119,10 +119,10 @@ def render_sidebar(service: RAGService) -> None:
             help="Keep the built-in sample documents indexed alongside any uploaded files.",
         )
         uploaded_files = st.file_uploader(
-            "Upload .txt or .md files",
-            type=["txt", "md"],
+            "Upload .txt, .md, or .pdf files",
+            type=["txt", "md", "pdf"],
             accept_multiple_files=True,
-            help="Uploaded files are chunked and indexed into FAISS in memory for this session.",
+            help="Uploaded .txt, .md, and .pdf files are chunked and indexed into FAISS in memory for this session.",
         )
 
         upload_sig = tuple((f.name, f.size) for f in uploaded_files) if uploaded_files else ()
@@ -229,7 +229,7 @@ def render_chat_history() -> None:
     """Renders all past messages stored in session state."""
     if not st.session_state.messages:
         st.info(
-            "Ask a question about your indexed documents below, or upload `.txt` / `.md` files from the sidebar."
+            "Ask a question about your indexed documents below, or upload `.txt`, `.md`, or `.pdf` files from the sidebar."
         )
         return
 

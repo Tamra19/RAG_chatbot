@@ -37,6 +37,7 @@ graph TD
 ## Tech Stack
 * **Language:** Python
 * **Frontend:** `streamlit`
+* **Document Parsing:** `pypdf` (PDF text extraction) alongside UTF-8 `.txt` and `.md` parsing
 * **Machine Learning:** `scikit-learn` (TF-IDF, Truncated SVD)
 * **Vector Database:** `faiss-cpu`
 * **LLM Provider:** `google-genai` (Gemini Flash)
@@ -66,7 +67,7 @@ streamlit run app/streamlit_app.py
 
 **Web UI Features:**
 * Interactive chat interface with sliding-window conversational memory and one-click **Clear Chat & Reset Memory**
-* **Document Upload & Live Re-indexing:** Upload `.txt` or `.md` files in the sidebar (combined with or replacing `sample_data`)
+* **Document Upload & Live Re-indexing:** Upload `.txt`, `.md`, or `.pdf` files in the sidebar (combined with or replacing `sample_data`)
 * **Live RAG Settings:** Adjust `Top-K`, `Memory window`, `Chunk size`, and `Chunk overlap` and rebuild the FAISS index live
 * **Source & Chunk Inspector:** Expand any assistant reply to inspect the retrieved chunks, chunk indices, and FAISS L2 distances
 
@@ -103,4 +104,4 @@ The retrieval pipeline is evaluated using a custom 12-question benchmark targeti
 ## Future Improvements
 * Swap TF-IDF/SVD for a modern neural embedding model.
 * Implement a Standalone Question Generator LLM step for robust conversational memory retrieval.
-* Add support for additional file formats such as PDF and DOCX.
+* Add support for additional file formats such as DOCX and HTML.

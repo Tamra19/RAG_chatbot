@@ -1,9 +1,12 @@
+import io
 import os
 import pytest
 import numpy as np
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from documents.models import Document
-from documents.loader import DirectoryLoader, load_uploaded_files
+from documents.loader import DirectoryLoader, clean_markdown_text, load_uploaded_files
 from documents.chunker import TextChunker
 from retrieval.vectorizer import Vectorizer
 from retrieval.index import VectorIndex
@@ -205,3 +208,108 @@ def test_build_corpus_documents_and_serialize_chunks(tmp_path):
     assert serialized == [
         {"source": "extra.md", "chunk_index": 0, "text": "Extra markdown text", "distance": 0.25}
     ]
+
+
+# --- 8. PDF & Markdown Format Support Tests ---
+def _make_pdf_bytes(pages_text, password: str = "") -> bytes:
+    """Helper to generate a real in-memory PDF with optional text per page and password."""
+    writer = PdfWriter()
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    font_ref = writer._add_object(font)
+
+    for text in pages_text:
+        page = writer.add_blank_page(width=612, height=792)
+        if text:
+            page[NameObject("/Resources")] = DictionaryObject(
+                {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref})}
+            )
+            escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            stream = DecodedStreamObject()
+            stream.set_data(f"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET".encode("latin-1"))
+            page[NameObject("/Contents")] = writer._add_object(stream)
+
+    if password:
+        writer.encrypt(password)
+
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_clean_markdown_text_preserves_content_and_identifiers():
+    md = (
+        "# Shipping Guide\n"
+        "Use `api_key` and **express delivery** for [tracking](https://example.com).\n"
+        "- Item one\n"
+        "> Important note_value stays intact.\n"
+    )
+    cleaned = " ".join(clean_markdown_text(md).split())
+    assert cleaned == "Shipping Guide Use api_key and express delivery for tracking. Item one Important note_value stays intact."
+
+
+def test_directory_loader_supports_txt_md_and_pdf(tmp_path):
+    (tmp_path / "notes.txt").write_text("Plain text warranty details", encoding="utf-8")
+    (tmp_path / "faq.md").write_text("# FAQ\nReturns take **14 days**.", encoding="utf-8")
+    (tmp_path / "manual.PDF").write_bytes(
+        _make_pdf_bytes(["Warranty certificate page one", "Extended coverage page two"])
+    )
+
+    docs = DirectoryLoader(str(tmp_path)).load()
+    by_src = {d.metadata["source"]: d.text for d in docs}
+
+    assert set(by_src.keys()) == {"faq.md", "manual.PDF", "notes.txt"}
+    assert by_src["faq.md"] == "FAQ Returns take 14 days."
+    assert "Warranty certificate page one" in by_src["manual.PDF"]
+    assert "Extended coverage page two" in by_src["manual.PDF"]
+
+
+def test_load_uploaded_files_pdf_edge_cases():
+    valid_pdf = _make_pdf_bytes(["Annual subscription includes cloud backups."])
+    empty_pdf = _make_pdf_bytes([""])
+    encrypted_pdf = _make_pdf_bytes(["Secret document"], password="secret")
+
+    docs, skipped = load_uploaded_files(
+        [
+            ("policy.pdf", valid_pdf),
+            ("scan.pdf", empty_pdf),
+            ("locked.pdf", encrypted_pdf),
+            ("broken.pdf", b"not a valid pdf"),
+            ("archive.zip", b"PK\x03\x04"),
+        ]
+    )
+
+    assert len(docs) == 1
+    assert docs[0].metadata["source"] == "policy.pdf"
+    assert docs[0].text == "Annual subscription includes cloud backups."
+    assert skipped == [
+        "scan.pdf (empty)",
+        "locked.pdf (encrypted PDF)",
+        "broken.pdf (corrupt or unreadable PDF)",
+        "archive.zip (unsupported file type)",
+    ]
+
+
+def test_rag_service_retrieves_across_txt_md_and_pdf(tmp_path):
+    (tmp_path / "shipping.txt").write_text("Standard shipping takes 5 business days.", encoding="utf-8")
+    (tmp_path / "returns.md").write_text("## Refunds\nFull refunds apply within 30 days.", encoding="utf-8")
+    (tmp_path / "warranty.pdf").write_bytes(_make_pdf_bytes(["Hardware warranty covers battery defects for 2 years."]))
+
+    service = RAGService(data_directory=str(tmp_path), llm_provider=_MockLLM())
+    assert service.get_stats()["document_count"] == 3
+
+    res_pdf = service.ask("Does the hardware warranty cover battery defects?", top_k=1)
+    assert res_pdf.sources == ["warranty.pdf"]
+
+    service.clear_memory()
+    res_md = service.ask("How many days for full refunds?", top_k=1)
+    assert res_md.sources == ["returns.md"]
+
+    service.clear_memory()
+    res_txt = service.ask("How long does standard shipping take?", top_k=1)
+    assert res_txt.sources == ["shipping.txt"]
