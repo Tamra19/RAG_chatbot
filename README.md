@@ -66,7 +66,8 @@ streamlit run app/streamlit_app.py
 ```
 
 **Web UI Features:**
-* Interactive chat interface with sliding-window conversational memory and one-click **Clear Chat & Reset Memory**
+* Interactive chat interface with sliding-window conversational memory and **+ New Chat** support
+* **Minimizable Conversation History Window:** Dedicated right-hand History panel (just like Gemini / ChatGPT) that saves conversations persistently across sessions, supports searching, reopening, and deleting past chats, and can be minimized/restored with a single click
 * **Document Upload & Live Re-indexing:** Upload `.txt`, `.md`, or `.pdf` files in the sidebar (combined with or replacing `sample_data`)
 * **Live RAG Settings:** Adjust `Top-K`, `Memory window`, `Chunk size`, and `Chunk overlap` and rebuild the FAISS index live
 * **Source & Chunk Inspector:** Expand any assistant reply to inspect the retrieved chunks, chunk indices, and FAISS L2 distances

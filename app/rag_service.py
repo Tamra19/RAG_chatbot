@@ -167,6 +167,31 @@ class RAGService:
         self.memory.clear()
         self.previous_query = ""
 
+    def load_conversation_history(
+        self,
+        messages: List[Dict[str, Any]],
+        previous_query: str = "",
+    ) -> None:
+        """
+        Restores sliding-window memory and follow-up search context from a
+        previously saved list of chat messages.
+        """
+        self.clear_memory()
+
+        pending_user: Optional[str] = None
+        last_user: str = ""
+        for msg in messages:
+            role = msg.get("role")
+            content = str(msg.get("content", ""))
+            if role == "user":
+                pending_user = content
+                last_user = content
+            elif role == "assistant" and pending_user is not None:
+                self.memory.add_interaction(pending_user, content)
+                pending_user = None
+
+        self.previous_query = previous_query or last_user
+
     def set_max_turns(self, max_turns: int) -> None:
         """Updates the sliding-window memory size without discarding recent turns."""
         if max_turns < 1:

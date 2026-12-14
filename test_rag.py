@@ -11,10 +11,16 @@ from documents.chunker import TextChunker
 from retrieval.vectorizer import Vectorizer
 from retrieval.index import VectorIndex
 from memory.conversation_memory import ConversationMemory
+from memory.conversation_store import ConversationStore
 from generation.gemini import GeminiProvider
 from generation.provider import LLMProvider
 from app.rag_service import ChatResponse, RAGService, RetrievedChunk
-from app.streamlit_app import build_corpus_documents, serialize_chunks
+from app.streamlit_app import (
+    build_corpus_documents,
+    filter_conversations,
+    format_conversation_time,
+    serialize_chunks,
+)
 
 # --- 1. Document Loading Tests ---
 def test_document_model():
@@ -313,3 +319,112 @@ def test_rag_service_retrieves_across_txt_md_and_pdf(tmp_path):
     service.clear_memory()
     res_txt = service.ask("How long does standard shipping take?", top_k=1)
     assert res_txt.sources == ["shipping.txt"]
+
+
+# --- 9. Persistent Conversation History Tests ---
+def test_conversation_store_crud_and_resilience(tmp_path):
+    store_path = tmp_path / "chat_history" / "conversations.json"
+    store = ConversationStore(store_path)
+
+    # Empty conversations should not be persisted
+    assert store.save_conversation("empty_id", []) is None
+    assert store.load_all() == []
+
+    # Save first conversation
+    msgs_1 = [
+        {"role": "user", "content": "What is the refund policy?"},
+        {"role": "assistant", "content": "30 days."},
+    ]
+    rec_1 = store.save_conversation("conv_1", msgs_1, previous_query="What is the refund policy?")
+    assert rec_1 is not None
+    assert rec_1["title"] == "What is the refund policy?"
+
+    # Save second conversation with a long title -> truncated cleanly & appears first
+    long_prompt = "Can you explain the complete international shipping rules and customs duties?"
+    msgs_2 = [
+        {"role": "user", "content": long_prompt},
+        {"role": "assistant", "content": "Customer pays customs."},
+    ]
+    rec_2 = store.save_conversation("conv_2", msgs_2, previous_query=long_prompt)
+    assert rec_2 is not None
+    assert rec_2["title"].endswith("...")
+    assert len(rec_2["title"]) <= 42
+
+    loaded = store.load_all()
+    assert [c["id"] for c in loaded] == ["conv_2", "conv_1"]
+
+    # Updating conv_1 preserves created_at and title, and moves it to newest
+    msgs_1_updated = msgs_1 + [
+        {"role": "user", "content": "What about digital items?"},
+        {"role": "assistant", "content": "Non-refundable."},
+    ]
+    rec_1_updated = store.save_conversation("conv_1", msgs_1_updated, previous_query="What about digital items?")
+    assert rec_1_updated is not None
+    assert rec_1_updated["created_at"] == rec_1["created_at"]
+    assert [c["id"] for c in store.load_all()] == ["conv_1", "conv_2"]
+
+    # Delete single conversation
+    assert store.delete_conversation("conv_2") is True
+    assert store.delete_conversation("non_existent") is False
+    assert [c["id"] for c in store.load_all()] == ["conv_1"]
+
+    # Clear all conversations
+    store.clear_all()
+    assert store.load_all() == []
+
+    # Corrupt JSON does not crash load_all
+    store_path.write_text("{corrupt json", encoding="utf-8")
+    assert store.load_all() == []
+
+
+def test_rag_service_load_conversation_history_restores_memory_and_followup(tmp_path):
+    (tmp_path / "refund.txt").write_text("Refunds have a 30 day time limit with receipt.", encoding="utf-8")
+    (tmp_path / "shipping.txt").write_text("Standard shipping takes 5 business days.", encoding="utf-8")
+
+    mock_llm = _MockLLM()
+    service = RAGService(data_directory=str(tmp_path), max_turns=2, llm_provider=mock_llm)
+
+    saved_messages = [
+        {"role": "user", "content": "Tell me about shipping."},
+        {"role": "assistant", "content": "5 days."},
+        {"role": "user", "content": "What is the refund policy?"},
+        {"role": "assistant", "content": "Refunds require a receipt."},
+        {"role": "user", "content": "Do digital items qualify?"},
+        {"role": "assistant", "content": "Digital downloads are final."},
+    ]
+    service.load_conversation_history(saved_messages)
+
+    # Sliding window retains only the last 2 turns
+    assert len(service.memory.history) == 2
+    assert service.memory.history[0]["user"] == "What is the refund policy?"
+    assert service.memory.history[1]["user"] == "Do digital items qualify?"
+    assert service.previous_query == "Do digital items qualify?"
+
+    # Follow-up question receives restored memory
+    service.ask("What is the time limit?", top_k=1)
+    assert "What is the refund policy?" in mock_llm.calls[-1]["history"]
+
+
+def test_history_ui_helpers():
+    conversations = [
+        {
+            "id": "1",
+            "title": "Refund policy questions",
+            "updated_at": "2026-12-14T09:30:00+00:00",
+            "messages": [{"role": "user", "content": "Can I get a refund?"}],
+        },
+        {
+            "id": "2",
+            "title": "Delivery speeds",
+            "updated_at": "bad-timestamp",
+            "messages": [{"role": "assistant", "content": "Expedited shipping arrives tomorrow."}],
+        },
+    ]
+
+    assert len(filter_conversations(conversations, "")) == 2
+    assert [c["id"] for c in filter_conversations(conversations, "refund")] == ["1"]
+    assert [c["id"] for c in filter_conversations(conversations, "expedited")] == ["2"]
+    assert filter_conversations(conversations, "missing") == []
+
+    assert format_conversation_time("2026-12-14T09:30:00+00:00") != ""
+    assert format_conversation_time("bad-timestamp") == ""

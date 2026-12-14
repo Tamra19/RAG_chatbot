@@ -1,5 +1,7 @@
+import copy
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -13,12 +15,26 @@ if str(PROJECT_ROOT) not in sys.path:
 from app.rag_service import ChatResponse, RAGService
 from documents.loader import DirectoryLoader, load_uploaded_files
 from documents.models import Document
+from memory.conversation_store import ConversationStore
 
 SAMPLE_DATA_DIR = PROJECT_ROOT / "sample_data"
+CHAT_HISTORY_PATH = PROJECT_ROOT / "chat_history" / "conversations.json"
 
 
 def init_session_state() -> None:
     """Initializes persistent Streamlit state across reruns."""
+    if "conversation_store" not in st.session_state:
+        st.session_state.conversation_store = ConversationStore(CHAT_HISTORY_PATH)
+
+    if "conversations" not in st.session_state:
+        st.session_state.conversations = st.session_state.conversation_store.load_all()
+
+    if "active_conversation_id" not in st.session_state:
+        st.session_state.active_conversation_id = ConversationStore.generate_id()
+
+    if "history_panel_open" not in st.session_state:
+        st.session_state.history_panel_open = True
+
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
@@ -52,6 +68,67 @@ def init_session_state() -> None:
                         )
                         st.rerun()
             st.stop()
+
+
+def start_new_chat(service: RAGService) -> None:
+    """Starts a fresh conversation while keeping saved chats in history."""
+    service.clear_memory()
+    st.session_state.messages = []
+    st.session_state.active_conversation_id = ConversationStore.generate_id()
+
+
+def activate_conversation(service: RAGService, conversation: Dict[str, Any]) -> None:
+    """Loads a saved conversation into the active chat pane and restores RAG memory."""
+    messages = copy.deepcopy(conversation.get("messages", []))
+    st.session_state.active_conversation_id = conversation["id"]
+    st.session_state.messages = messages
+    service.load_conversation_history(
+        messages,
+        previous_query=str(conversation.get("previous_query", "")),
+    )
+
+
+def persist_active_conversation(service: RAGService, store: ConversationStore) -> None:
+    """Saves the current chat messages and updates the cached history list."""
+    store.save_conversation(
+        conversation_id=st.session_state.active_conversation_id,
+        messages=st.session_state.messages,
+        previous_query=service.previous_query,
+    )
+    st.session_state.conversations = store.load_all()
+
+
+def format_conversation_time(iso_str: str) -> str:
+    """Formats an ISO-8601 timestamp into a compact local display string."""
+    if not iso_str:
+        return ""
+    try:
+        dt = datetime.fromisoformat(iso_str)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone()
+        return dt.strftime("%b %d, %H:%M")
+    except ValueError:
+        return ""
+
+
+def filter_conversations(
+    conversations: List[Dict[str, Any]],
+    search_query: str,
+) -> List[Dict[str, Any]]:
+    """Filters conversations by matching title or message text."""
+    needle = search_query.strip().lower()
+    if not needle:
+        return conversations
+
+    matched: List[Dict[str, Any]] = []
+    for conv in conversations:
+        title = str(conv.get("title", "")).lower()
+        if needle in title:
+            matched.append(conv)
+            continue
+        if any(needle in str(m.get("content", "")).lower() for m in conv.get("messages", [])):
+            matched.append(conv)
+    return matched
 
 
 def build_corpus_documents(
@@ -219,9 +296,8 @@ def render_sidebar(service: RAGService) -> None:
 
         st.divider()
         st.subheader("Conversation")
-        if st.button("Clear Chat & Reset Memory", use_container_width=True):
-            service.clear_memory()
-            st.session_state.messages = []
+        if st.button("New Chat & Reset Memory", use_container_width=True):
+            start_new_chat(service)
             st.rerun()
 
 
@@ -243,62 +319,190 @@ def render_chat_history() -> None:
                 )
 
 
+def render_history_window(service: RAGService, store: ConversationStore) -> None:
+    """Renders the separate collapsible right-hand conversation history window."""
+    with st.container(border=True):
+        header_col, min_col = st.columns([1.4, 1.1], vertical_alignment="center")
+        with header_col:
+            st.subheader("History")
+        with min_col:
+            if st.button(
+                "➖ Minimize",
+                key="minimize_history_btn",
+                use_container_width=True,
+                help="Minimize conversation history window",
+            ):
+                st.session_state.history_panel_open = False
+                st.rerun()
+
+        if st.button(
+            "+ New Chat",
+            key="new_chat_history_btn",
+            type="primary",
+            use_container_width=True,
+        ):
+            start_new_chat(service)
+            st.rerun()
+
+        search_query = st.text_input(
+            "Search conversations",
+            key="history_search",
+            placeholder="Search history...",
+            label_visibility="collapsed",
+        )
+
+        conversations = st.session_state.conversations
+        filtered = filter_conversations(conversations, search_query)
+
+        with st.container(height=350, border=False):
+            if not conversations:
+                st.caption("No saved conversations yet. Send a message to create one.")
+            elif not filtered:
+                st.caption("No conversations match your search.")
+            else:
+                for conv in filtered:
+                    conv_id = conv["id"]
+                    is_active = conv_id == st.session_state.active_conversation_id
+                    msg_count = len(conv.get("messages", []))
+                    time_label = format_conversation_time(str(conv.get("updated_at", "")))
+                    meta_caption = f"{msg_count} msg{'s' if msg_count != 1 else ''}" + (
+                        f" · {time_label}" if time_label else ""
+                    )
+
+                    open_col, del_col = st.columns([4.2, 1.0], vertical_alignment="top")
+                    with open_col:
+                        if st.button(
+                            str(conv.get("title", "Untitled")),
+                            key=f"open_conv_{conv_id}",
+                            type="primary" if is_active else "secondary",
+                            use_container_width=True,
+                            help=meta_caption,
+                        ):
+                            activate_conversation(service, conv)
+                            st.rerun()
+                        st.caption(meta_caption)
+                    with del_col:
+                        if st.button(
+                            "🗑️",
+                            key=f"del_conv_{conv_id}",
+                            use_container_width=True,
+                            help="Delete conversation",
+                        ):
+                            store.delete_conversation(conv_id)
+                            st.session_state.conversations = store.load_all()
+                            if is_active:
+                                start_new_chat(service)
+                            st.rerun()
+
+        if conversations:
+            st.divider()
+            if st.button(
+                "Clear All History",
+                key="clear_all_history_btn",
+                use_container_width=True,
+            ):
+                store.clear_all()
+                st.session_state.conversations = []
+                start_new_chat(service)
+                st.rerun()
+
+
+def render_header() -> None:
+    """Renders the page title and, when minimized, a top-right History toggle button."""
+    if st.session_state.history_panel_open:
+        st.title("Custom RAG AI Chatbot")
+        st.caption("TF-IDF → Truncated SVD → FAISS Similarity Search → Gemini Flash")
+        return
+
+    title_col, toggle_col = st.columns([4.4, 1.2], vertical_alignment="center")
+    with title_col:
+        st.title("Custom RAG AI Chatbot")
+        st.caption("TF-IDF → Truncated SVD → FAISS Similarity Search → Gemini Flash")
+    with toggle_col:
+        saved_count = len(st.session_state.conversations)
+        if st.button(
+            f"◀ History ({saved_count})",
+            key="restore_history_btn",
+            use_container_width=True,
+            help="Open conversation history window",
+        ):
+            st.session_state.history_panel_open = True
+            st.rerun()
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Custom RAG AI Chatbot",
         page_icon="🤖",
-        layout="centered",
+        layout="wide",
     )
-
-    st.title("Custom RAG AI Chatbot")
-    st.caption("TF-IDF → Truncated SVD → FAISS Similarity Search → Gemini Flash")
 
     init_session_state()
     service: RAGService = st.session_state.rag_service
+    store: ConversationStore = st.session_state.conversation_store
 
     render_sidebar(service)
-    render_chat_history()
+    render_header()
 
-    has_chunks = service.get_stats()["chunk_count"] > 0
-    input_placeholder = (
-        "Ask a question about your documents..."
-        if has_chunks
-        else "Upload a document or enable sample_data to start chatting..."
-    )
+    if st.session_state.history_panel_open:
+        chat_col, history_col = st.columns([2.35, 1.05], gap="large", vertical_alignment="top")
+    else:
+        _, chat_col, _ = st.columns([0.1, 2.8, 0.1])
+        history_col = None
 
-    if prompt := st.chat_input(input_placeholder, disabled=not has_chunks):
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        with st.chat_message("user"):
-            st.markdown(prompt)
+    with chat_col:
+        chat_box = st.container(height=470, border=False, autoscroll=True)
+        with chat_box:
+            render_chat_history()
 
-        with st.chat_message("assistant"):
-            with st.spinner("Searching documents and generating answer..."):
-                try:
-                    response = service.ask(prompt)
-                except RuntimeError as err:
-                    st.warning(str(err))
-                    st.session_state.messages.append(
-                        {
-                            "role": "assistant",
-                            "content": str(err),
-                            "sources": [],
-                            "chunks": [],
-                        }
-                    )
-                    return
-
-            chunks_data = serialize_chunks(response)
-            st.markdown(response.answer)
-            render_assistant_metadata(response.sources, chunks_data)
-
-        st.session_state.messages.append(
-            {
-                "role": "assistant",
-                "content": response.answer,
-                "sources": response.sources,
-                "chunks": chunks_data,
-            }
+        has_chunks = service.get_stats()["chunk_count"] > 0
+        input_placeholder = (
+            "Ask a question about your documents..."
+            if has_chunks
+            else "Upload a document or enable sample_data to start chatting..."
         )
+
+        if prompt := st.chat_input(input_placeholder, disabled=not has_chunks):
+            st.session_state.messages.append({"role": "user", "content": prompt})
+            with chat_box:
+                with st.chat_message("user"):
+                    st.markdown(prompt)
+
+                with st.chat_message("assistant"):
+                    with st.spinner("Searching documents and generating answer..."):
+                        try:
+                            response = service.ask(prompt)
+                        except RuntimeError as err:
+                            st.warning(str(err))
+                            st.session_state.messages.append(
+                                {
+                                    "role": "assistant",
+                                    "content": str(err),
+                                    "sources": [],
+                                    "chunks": [],
+                                }
+                            )
+                            persist_active_conversation(service, store)
+                            st.rerun()
+
+                    chunks_data = serialize_chunks(response)
+                    st.markdown(response.answer)
+                    render_assistant_metadata(response.sources, chunks_data)
+
+            st.session_state.messages.append(
+                {
+                    "role": "assistant",
+                    "content": response.answer,
+                    "sources": response.sources,
+                    "chunks": chunks_data,
+                }
+            )
+            persist_active_conversation(service, store)
+            st.rerun()
+
+    if history_col is not None:
+        with history_col:
+            render_history_window(service, store)
 
 
 if __name__ == "__main__":
